@@ -73,12 +73,13 @@ final class Monitor: ObservableObject {
     else { tick() }
   }
 
-  func save(endpoint: String, newSecret: String, browser: Bool, music: Bool) {
+  func save(endpoint: String, newSecret: String, browser: Bool, music: Bool, bilibiliTitle: Bool) {
     // Prevent a queued old destination update from racing configuration changes.
     guard !enabled && !uploading else { warning = "请先暂停共享，等待当前请求结束后再保存。"; return }
     var next = config
     next.endpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
     next.collectBrowser = browser; next.collectMusic = music
+    next.collectBilibiliTitle = bilibiliTitle
     do {
       try next.validate()
       if !newSecret.isEmpty { try Storage.saveSecret(newSecret); secret = newSecret }
@@ -110,7 +111,7 @@ final class Monitor: ObservableObject {
     }
     let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
     // Opening this menu/settings must not replace the user's actual activity.
-    guard bundleID != Bundle.main.bundleIdentifier else {
+    guard bundleID != Bundle.main.bundleIdentifier || activity?.kind == "video" else {
       if Date().timeIntervalSince(lastQueued) >= 60 { enqueue(Presence(activity: activity, music: music)) }
       return
     }
@@ -146,7 +147,7 @@ final class Monitor: ObservableObject {
       guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID else { return }
       if readActivity { activity = stabilizer.update(sample.activity) }
       if readMusic { music = sample.music; lastMusicRead = Date() }
-      if let message = sample.warning { warning = message }
+      warning = sample.warning
       let payload = Presence(activity: activity, music: music)
       let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
       let signature = String(data: (try? encoder.encode(["activity": try? encoder.encode(activity), "music": try? encoder.encode(music)])) ?? Data(), encoding: .utf8) ?? ""

@@ -67,6 +67,7 @@ The app's interface is currently in Chinese; the labels below help you find each
 | API 地址 — API endpoint | An HTTPS endpoint implementing the Nowcast protocol, such as `https://example.com/api/presence` |
 | 写入密钥 — Write secret | The shared secret configured on your receiver. Stored in macOS Keychain; leaving it blank when saving keeps the existing secret |
 | 识别浏览器中的网站 — Identify browser sites | Generate activity descriptions using domain rules |
+| 共享正在播放的 B站视频标题（Safari / Chrome） — Share playing Bilibili title | Off by default; requires explicit consent and browser JavaScript Apple Events permission |
 | 显示后台 Apple Music — Share Apple Music | Include the currently playing track |
 
 Pause sharing before changing your connection settings or rules. Your website needs a receiver implementation; entering its homepage URL alone will not connect it.
@@ -84,11 +85,13 @@ This removes the download quarantine flag from Nowcast itself and launches the a
 
 ## You choose what becomes public
 
-Apps and domains are matched locally. Only activity descriptions from your rules and information about the playing track are uploaded. The protocol excludes raw URLs, window titles, document contents, terminal commands, and browsing history. The write secret is not stored in the JSON configuration file.
+Apps and domains are matched locally. Only activity descriptions from your rules, information about the playing track, and explicitly opted-in playing Bilibili video titles are uploaded. The protocol excludes raw URLs, other page titles, window titles, document contents, terminal commands, and browsing history. The write secret is not stored in the JSON configuration file.
 
 When you pause sharing or your Mac sleeps, the client attempts to send an empty state. Receivers should use a **180-second expiry** so old activity disappears even if the connection drops. Nowcast is designed for one user's current presence on a single Mac.
 
 Site identification supports Safari, Chrome, Edge, Arc, and Brave. Firefox does not yet support tab-level identification; permissions and compatibility depend on the browser version. Recognizing a site does not mean a video is playing. Music comes only from the local Music.app; album artwork, playback progress, and iPhone playback are not currently supported.
+
+Optional Bilibili playback recognition is limited to the active tab of foreground Safari / Chrome and HTTPS `/video/BV…` pages on `bilibili.com` or `www.bilibili.com`. With explicit consent, it shows `正在看 · <title>` only for a ready, unpaused, non-ended, non-seeking player. Loss of playback evidence removes the title on the next browser sample (about every 3 seconds), without the ordinary 15-second activity hold. No extension is needed; JavaScript from Apple Events must be enabled manually. See [playback permissions, limitations, and local verification](docs/bilibili-playback.md).
 
 ## Connect your website
 

@@ -35,7 +35,8 @@ The receiver accepts any `2xx` status as success. `401` means the secret was rej
 
 `activity` and `music` are independent channels. Either may be `null`; sending both as `null` explicitly clears the public presence. Omitted channels are invalid in v1.
 
-`activity.kind` is one of `coding`, `vibe`, `writing`, `ai`, `browsing`, `reading`, `video`, `game`, or `other`. `title` and `source` contain locally selected labels. `startedAt` is optional and remains stable while the activity continues.
+`activity.kind` is one of `coding`, `vibe`, `writing`, `ai`, `browsing`, `reading`, `video`, `game`, or `other`. `title` and `source` contain locally selected labels. Explicitly opted-in foreground Bilibili playback may use `kind: "video"`, `title: "正在看 · <sanitized video title>"` (at most 120 UTF-16 code units including the prefix), and `source: "B站"`. `startedAt` is optional and remains stable while the activity continues.
+
 
 `music.state` is `playing`. Paused or unavailable playback is represented by `music: null`.
 
@@ -56,7 +57,9 @@ A 180-second receiver TTL is the recommended default for Nowcast's 60-second pub
 
 ## Privacy boundary
 
-The protocol does not contain full URLs, window titles, document contents, terminal commands, browser history, device identifiers, or credentials. Receivers must not add those values around the payload, including in logs, analytics, query strings, or error responses.
+The protocol does not contain raw tab/page URLs, window titles, document contents, terminal commands, browser history, device identifiers, or credentials. Receivers must not add private values around the payload, including in logs, analytics, query strings, or error responses.
+
+The only browser-derived field is the bounded title of an explicitly opted-in, actively playing Bilibili BV video. Other page titles are not collected. Browser URL/path checks and playback evidence stay local; no BV identifier field, tab URL or watch history is uploaded. See [Bilibili playback](bilibili-playback.md).
 
 ## Compatibility
 

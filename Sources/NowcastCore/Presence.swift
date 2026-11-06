@@ -53,6 +53,22 @@ public struct Configuration: Codable {
   public var endpoint = ""
   public var collectBrowser = true
   public var collectMusic = true
+  /// Explicit consent; missing keys in existing configurations remain disabled.
+  public var collectBilibiliTitle = false
+
+  private enum CodingKeys: String, CodingKey {
+    case endpoint, collectBrowser, collectMusic, collectBilibiliTitle, apps, domains
+  }
+  public init(from decoder: Decoder) throws {
+    self.init()
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    endpoint = try c.decode(String.self, forKey: .endpoint)
+    collectBrowser = try c.decode(Bool.self, forKey: .collectBrowser)
+    collectMusic = try c.decode(Bool.self, forKey: .collectMusic)
+    collectBilibiliTitle = try c.decodeIfPresent(Bool.self, forKey: .collectBilibiliTitle) ?? false
+    apps = try c.decode([String: Rule].self, forKey: .apps)
+    domains = try c.decode([String: Rule].self, forKey: .domains)
+  }
   public var apps: [String: Rule] = [
     "com.microsoft.VSCode": Rule("coding", "写代码", "VS Code"),
     "com.microsoft.VSCodeInsiders": Rule("coding", "写代码", "VS Code Insiders"),
@@ -125,7 +141,9 @@ public struct ActivityStabilizer {
     var clean = activity; clean?.startedAt = nil
     if clean != candidate { candidate = clean; candidateSince = now }
     var comparable = current; comparable?.startedAt = nil
-    let delay: TimeInterval = current != nil && candidate != nil ? 15 : 3
+    // Playback is evidence-based: never retain a stale title through a detour/pause.
+    let delay: TimeInterval = current?.kind == "video" ? 0
+      : (clean?.kind == "video" ? 3 : (current != nil && candidate != nil ? 15 : 3))
     if candidate != comparable && now.timeIntervalSince(candidateSince) >= delay {
       current = candidate
       current?.startedAt = ISO8601DateFormatter().string(from: candidateSince)
