@@ -5,8 +5,10 @@ public struct Activity: Codable, Equatable {
   public var title: String
   public var source: String
   public var startedAt: String?
-  public init(kind: String, title: String, source: String, startedAt: String? = nil) {
+  public var image: String?
+  public init(kind: String, title: String, source: String, startedAt: String? = nil, image: String? = nil) {
     self.kind = kind; self.title = title; self.source = source; self.startedAt = startedAt
+    self.image = image
   }
 }
 
@@ -55,9 +57,11 @@ public struct Configuration: Codable {
   public var collectMusic = true
   /// Explicit consent; missing keys in existing configurations remain disabled.
   public var collectBilibiliTitle = false
+  /// Separate consent for publishing the public CDN cover; never inferred from title consent.
+  public var collectBilibiliCover = false
 
   private enum CodingKeys: String, CodingKey {
-    case endpoint, collectBrowser, collectMusic, collectBilibiliTitle, apps, domains
+    case endpoint, collectBrowser, collectMusic, collectBilibiliTitle, collectBilibiliCover, apps, domains
   }
   public init(from decoder: Decoder) throws {
     self.init()
@@ -66,6 +70,7 @@ public struct Configuration: Codable {
     collectBrowser = try c.decode(Bool.self, forKey: .collectBrowser)
     collectMusic = try c.decode(Bool.self, forKey: .collectMusic)
     collectBilibiliTitle = try c.decodeIfPresent(Bool.self, forKey: .collectBilibiliTitle) ?? false
+    collectBilibiliCover = try c.decodeIfPresent(Bool.self, forKey: .collectBilibiliCover) ?? false
     apps = try c.decode([String: Rule].self, forKey: .apps)
     domains = try c.decode([String: Rule].self, forKey: .domains)
   }

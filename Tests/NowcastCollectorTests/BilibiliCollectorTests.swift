@@ -6,14 +6,16 @@ import Testing
 @testable import Nowcast
 #endif
 
-private func browserFixture(bundleID: String, share: Bool = true, url: String = "https://www.bilibili.com/video/BV1xx411c7mD/?token=private", state: String = "", executeFails: Bool = false, script: String? = nil) throws -> [String: Any] {
+private func browserFixture(bundleID: String, share: Bool = true, cover: Bool = false, url: String = "https://www.bilibili.com/video/BV1xx411c7mD/?token=private", state: String = "", executeFails: Bool = false, script: String? = nil) throws -> [String: Any] {
   let context = try #require(JSContext())
   let encodedURL = String(data: try JSONEncoder().encode(url), encoding: .utf8)!
   context.evaluateScript("""
-    var reads = 0, executions = 0;
+    var reads = 0, executions = 0, coverReads = 0;
+    var coverURL = '//i2.hdslb.com/bfs/archive/abcdef.jpg@1200w_630h';
     var location = {protocol:'https:', hostname:'www.bilibili.com', pathname:'/video/BV1xx411c7mD/'};
     var video = {paused:false, ended:false, seeking:false, readyState:4, currentTime:12};
     var document = {visibilityState:'visible', querySelector:function(s) {
+      if (s === 'meta[property="og:image"]') { coverReads++; return {getAttribute:function(k){return k === 'content' ? coverURL : null;}}; }
       if (s.indexOf('video') >= 0 && s.indexOf('h1') < 0) return video;
       reads++; return {textContent:'测试视频'};
     }};
@@ -26,13 +28,38 @@ private func browserFixture(bundleID: String, share: Bool = true, url: String = 
     var mockApp = {running:function(){return true;}, windows:[win], doJavaScript:function(s,o){executions++; \(executeFails ? "throw Error('permission denied');" : "return eval(s);")}};
     function Application(id){return mockApp;}
     """)
-  let source = script ?? Collector.browserScript(bundleID: bundleID, shareVideoTitle: share)
+  let source = script ?? Collector.browserScript(bundleID: bundleID, shareVideoTitle: share, shareVideoCover: cover)
   let result = context.evaluateScript(source)?.toString() ?? ""
   #expect(context.exception == nil)
   var value = try #require(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
   value["titleReads"] = context.objectForKeyedSubscript("reads")?.toInt32()
   value["executions"] = context.objectForKeyedSubscript("executions")?.toInt32()
+  value["coverReads"] = context.objectForKeyedSubscript("coverReads")?.toInt32()
   return value
+}
+
+@Test func browserCoverReadsRequireSeparateConsentAndPlayingEvidence() throws {
+  for browser in ["com.apple.Safari", "com.google.Chrome"] {
+    let on = try browserFixture(bundleID: browser, cover: true)
+    #expect((on["video"] as? [String: Any])?["image"] as? String == "//i2.hdslb.com/bfs/archive/abcdef.jpg@1200w_630h")
+    #expect(on["coverReads"] as? Int32 == 1)
+    let titleOnly = try browserFixture(bundleID: browser)
+    #expect(titleOnly["coverReads"] as? Int32 == 0)
+    #expect((titleOnly["video"] as? [String: Any])?["image"] == nil)
+    for state in ["video.paused=true;", "document.visibilityState='hidden';", "location.pathname='/';"] {
+      let inactive = try browserFixture(bundleID: browser, cover: true, state: state)
+      #expect(inactive["coverReads"] as? Int32 == 0)
+    }
+    let noTitleConsent = try browserFixture(bundleID: browser, share: false, cover: true)
+    #expect(noTitleConsent["executions"] as? Int32 == 0)
+    #expect(noTitleConsent["coverReads"] as? Int32 == 0)
+    for state in ["coverURL=null;", "coverURL='https://evil.test/tracker?private';", "coverURL='x'.repeat(513);", "var query=document.querySelector; document.querySelector=function(s){return s.indexOf('meta')===0 ? null : query(s);};"] {
+      let invalid = try browserFixture(bundleID: browser, cover: true, state: state)
+      #expect((invalid["video"] as? [String: Any])?["title"] as? String == "测试视频")
+      #expect((invalid["video"] as? [String: Any])?["image"] == nil)
+    }
+    #expect(!String(describing: on).contains("token=private"))
+  }
 }
 
 @Test func browserScriptsOnlyReadPlayingVideoTitleOnAllowedPage() throws {
@@ -46,7 +73,7 @@ private func browserFixture(bundleID: String, share: Bool = true, url: String = 
       #expect(result["executions"] as? Int32 == 0)
       #expect(result["titleReads"] as? Int32 == 0)
     }
-    for state in ["video.paused=true;", "video.ended=true;", "video.readyState=2;", "video.seeking=true;", "video.currentTime=0;", "document.visibilityState='hidden';", "location.hostname='evil.test';", "location.pathname='/'", "video=null;"] {
+    for state in ["video.paused=true;", "video.ended=true;", "video.readyState=2;", "video.seeking=true;", "video.currentTime=0;", "document.visibilityState='hidden';", "location.hostname='evil.test';", "location.pathname='/';", "video=null;"] {
       let result = try browserFixture(bundleID: browser, state: state)
       #expect(result["titleReads"] as? Int32 == 0)
       #expect(result["video"] is NSNull || result["video"] == nil)
@@ -56,6 +83,27 @@ private func browserFixture(bundleID: String, share: Bool = true, url: String = 
     let denied = try browserFixture(bundleID: browser, executeFails: true)
     #expect(denied["host"] as? String == "www.bilibili.com")
     #expect(denied["videoUnavailable"] as? Bool == true)
+  }
+}
+
+@Test func collectorForwardsCoverConsentAndValidatesEvidence() async throws {
+  var config = Configuration(); config.collectBilibiliTitle = true; config.collectBilibiliCover = true
+  for browser in ["com.apple.Safari", "com.google.Chrome"] {
+    let collector = Collector(runScript: { source in
+      guard let fields = try? browserFixture(bundleID: browser, script: source),
+        let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+      return String(decoding: data, as: UTF8.self)
+    }, foregroundBundleID: { browser })
+    let on = await collector.sample(bundleID: browser, config: config, musicRunning: false, readActivity: true, readMusic: false)
+    #expect(on.activity?.image == "https://i2.hdslb.com/bfs/archive/abcdef.jpg@1200w_630h")
+    var off = config; off.collectBilibiliCover = false
+    let titleOnly = await collector.sample(bundleID: browser, config: off, musicRunning: false, readActivity: true, readMusic: false)
+    #expect(titleOnly.activity?.image == nil)
+    #expect(titleOnly.activity?.title == "正在看 · 测试视频")
+    off = config; off.collectBilibiliTitle = false
+    let noTitle = await collector.sample(bundleID: browser, config: off, musicRunning: false, readActivity: true, readMusic: false)
+    #expect(noTitle.activity?.kind == "browsing")
+    #expect(noTitle.activity?.image == nil)
   }
 }
 

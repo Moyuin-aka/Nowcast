@@ -73,13 +73,14 @@ final class Monitor: ObservableObject {
     else { tick() }
   }
 
-  func save(endpoint: String, newSecret: String, browser: Bool, music: Bool, bilibiliTitle: Bool) {
+  func save(endpoint: String, newSecret: String, browser: Bool, music: Bool, bilibiliTitle: Bool, bilibiliCover: Bool) {
     // Prevent a queued old destination update from racing configuration changes.
     guard !enabled && !uploading else { warning = "请先暂停共享，等待当前请求结束后再保存。"; return }
     var next = config
     next.endpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
     next.collectBrowser = browser; next.collectMusic = music
     next.collectBilibiliTitle = bilibiliTitle
+    next.collectBilibiliCover = bilibiliCover
     do {
       try next.validate()
       if !newSecret.isEmpty { try Storage.saveSecret(newSecret); secret = newSecret }
