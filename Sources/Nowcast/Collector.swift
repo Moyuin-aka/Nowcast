@@ -16,8 +16,15 @@ actor Collector {
     "company.thebrowser.Browser": "Arc",
     "com.brave.Browser": "Brave",
   ]
+  private let runScript: (String) -> String?
+  private let foregroundBundleID: () -> String?
 
-  private func script(_ source: String) -> String? {
+  init(runScript: @escaping (String) -> String? = Collector.script,
+    foregroundBundleID: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }) {
+    self.runScript = runScript; self.foregroundBundleID = foregroundBundleID
+  }
+
+  private static func script(_ source: String) -> String? {
     let process = Process()
     let output = Pipe()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -33,6 +40,46 @@ actor Collector {
     return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  /// The page is checked twice: before executing JS, and inside the page after navigation.
+  /// Only the active tab is inspected. No document.title, history or URL leaves this script.
+  static func browserScript(bundleID: String, shareVideoTitle: Bool) -> String {
+    guard browsers[bundleID] != nil else { return "JSON.stringify({host:null});" }
+    let safari = bundleID == "com.apple.Safari"
+    let page = #"""
+      (() => {
+        if (location.protocol !== 'https:' || !/^(www\.)?bilibili\.com$/.test(location.hostname) ||
+            !/^\/video\/BV[0-9A-Za-z]{10}\/?$/.test(location.pathname) || document.visibilityState !== 'visible') return null;
+        const video = document.querySelector('.bpx-player-video-wrap video, .bilibili-player-video video, video.bilibili-player-video');
+        if (!video || video.paused || video.ended || video.seeking || video.readyState < 3 || !(video.currentTime > 0)) return null;
+        const heading = document.querySelector('h1.video-title, h1.video-title-special');
+        const title = heading ? String(heading.textContent || '').trim().slice(0, 200) : '';
+        if (!title) return null;
+        return {host:location.hostname, path:location.pathname, playing:true, title:title};
+      })()
+      """#
+    // JSON string encoding keeps page JS separate from the JXA source.
+    let encodedPage = String(data: try! JSONEncoder().encode("JSON.stringify(" + page + ")"), encoding: .utf8)!
+    let execute = safari ? "app.doJavaScript(\(encodedPage), {in: tab})" : "tab.execute({javascript: \(encodedPage)})"
+    let video = shareVideoTitle && ["com.apple.Safari", "com.google.Chrome"].contains(bundleID) ? """
+      if (/^https:\\/\\/(www\\.)?bilibili\\.com\\/video\\/BV[0-9A-Za-z]{10}\\/?(?:[?#].*)?$/.test(raw || '')) {
+        try { result.video = JSON.parse(\(execute)); }
+        catch (_) { result.videoUnavailable = true; }
+      }
+      """ : ""
+    return """
+      const app = Application('\(bundleID)');
+      let result = {host: null};
+      if (app.running() && app.windows.length > 0) {
+        const tab = app.windows[0].\(safari ? "currentTab()" : "activeTab()");
+        const raw = tab.url();
+        const match = new RegExp('^https?://([^/:?#]+)', 'i').exec(raw || '');
+        if (match && match[1].indexOf('@') === -1) result.host = match[1].toLowerCase().slice(0, 253);
+        \(video)
+      }
+      JSON.stringify(result);
+      """
+  }
+
   func sample(
     bundleID: String,
     config: Configuration,
@@ -42,31 +89,32 @@ actor Collector {
   ) -> Sample {
     var warning: String?
     var host: String?
+    var videoActivity: Activity?
     let browser = Self.browsers[bundleID] != nil
-    if readActivity && browser && config.collectBrowser {
-      // bundleID comes exclusively from the fixed allowlist above.
-      let tab = bundleID == "com.apple.Safari" ? "currentTab()" : "activeTab()"
-      let result = script("""
-        const app = Application('\(bundleID)');
-        let result = {host: null};
-        if (app.running() && app.windows.length > 0) {
-          const raw = app.windows[0].\(tab).url();
-          const match = new RegExp('^https?://([^/:?#]+)', 'i').exec(raw || '');
-          if (match && match[1].indexOf('@') === -1) result.host = match[1].toLowerCase().slice(0, 253);
-        }
-        JSON.stringify(result);
-        """)
+    if readActivity && browser && config.collectBrowser && foregroundBundleID() == bundleID {
+      let result = runScript(Self.browserScript(bundleID: bundleID, shareVideoTitle: config.collectBilibiliTitle))
       if let result, let data = result.data(using: .utf8),
         let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
         host = value["host"] as? String
+        if config.collectBilibiliTitle, ["com.apple.Safari", "com.google.Chrome"].contains(bundleID),
+          foregroundBundleID() == bundleID,
+          let video = value["video"] as? [String: Any],
+          let videoData = try? JSONSerialization.data(withJSONObject: video),
+          let playback = try? JSONDecoder().decode(BilibiliPlayback.self, from: videoData),
+          playback.host == host {
+          videoActivity = playback.activity(configuration: config)
+        }
+        if value["videoUnavailable"] as? Bool == true {
+          warning = "B站播放读取不可用：请启用浏览器 Allow JavaScript from Apple Events（见设置帮助）；当前仅显示网站分类。"
+        }
       } else { warning = "浏览器读取失败：请检查系统设置 → 隐私与安全性 → 自动化。" }
     }
     let activity = readActivity
-      ? config.activity(bundleID: bundleID, browserHost: host, isBrowser: browser)
+      ? (videoActivity ?? config.activity(bundleID: bundleID, browserHost: host, isBrowser: browser))
       : nil
     var music: Music?
     if readMusic && config.collectMusic && musicRunning {
-      let result = script("""
+      let result = runScript("""
         const app = Application('com.apple.Music');
         let result = null;
         if (app.running() && app.playerState() === 'playing') {

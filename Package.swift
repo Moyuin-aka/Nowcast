@@ -18,5 +18,6 @@ let package = Package(
       ]
     ),
     .testTarget(name: "NowcastCoreTests", dependencies: ["NowcastCore"]),
+    .testTarget(name: "NowcastCollectorTests", dependencies: ["Nowcast", "NowcastCore"]),
   ]
 )
