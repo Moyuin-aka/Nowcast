@@ -41,6 +41,14 @@ The receiver accepts any `2xx` status as success. `401` means the secret was rej
 
 This optional field is an agreed additive extension to v1. Receivers must explicitly allow and validate `activity.image` before users enable cover sharing; older strict receivers may reject payloads containing it. Receivers should accept it only for `kind: "video"`, `source: "B站"`, and enforce the same URL allowlist. No arbitrary external image URLs are permitted.
 
+When separately enabled by the user, a Kindle reading adapter may put an explicitly
+shared book title in `activity.title`, with `kind: "reading"` and `source: "Kindle"`.
+This does not authorize uploading book contents, annotations or filesystem paths.
+
+An explicitly enabled receiver may additionally support the optional
+[book/music artwork extension](artwork.md). Deploy that extension on the receiver
+before enabling cover sharing; the base text-only protocol is unchanged.
+
 `music.state` is `playing`. Paused or unavailable playback is represented by `music: null`.
 
 `observedAt` is the device's current sample time. It is not an authority for public freshness; the receiver records its own receipt time.

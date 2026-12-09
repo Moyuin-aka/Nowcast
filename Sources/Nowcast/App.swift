@@ -141,6 +141,14 @@ struct SettingsView: View {
         if let warning = model.warning {
           Text(warning).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
+        VStack(alignment: .leading, spacing: 8) {
+          Toggle("分享 Kindle 正在阅读的书名", isOn: Binding(
+            get: { model.kindleEnabled }, set: { model.setKindleSharing($0) }))
+          Toggle("分享书封面和音乐封面", isOn: Binding(
+            get: { model.coversEnabled }, set: { model.setCoverSharing($0) }))
+          Text("Mac 没有可上报活动时才显示 Kindle；音乐独立保留。封面仅上传压缩图片，缺失时仍显示文字。不上传正文或笔记。")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         Divider()
         VStack(alignment: .leading, spacing: 8) {
           HStack {
@@ -156,7 +164,7 @@ struct SettingsView: View {
           }
           Text("VS Code → 写代码　Terminal → Vibe Coding\nObsidian → 写作　浏览器 → 按网站分类")
             .font(.caption).foregroundStyle(.secondary).lineSpacing(4)
-          Text("只上传规则文案、播放中的歌曲，以及明确开启后的 B站播放视频标题和独立开启后的公开封面地址。不上传其他网页标题、窗口标题、网页地址、笔记内容或终端命令。Mac 休眠后，公开状态会清除或在 3 分钟内过期。")
+          Text("只上传规则文案、播放中的歌曲，以及明确开启后的 B站播放视频标题、Kindle 书名和独立开启后的公开封面地址。不上传其他网页标题、窗口标题、网页地址、笔记内容或终端命令。Mac 休眠后，公开状态会清除或在 3 分钟内过期。")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         Divider()

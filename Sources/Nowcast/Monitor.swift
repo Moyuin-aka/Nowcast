@@ -12,6 +12,8 @@ final class Monitor: ObservableObject {
   @Published var connection = "尚未连接"
   @Published var warning: String?
   @Published var lastSuccess: Date?
+  @Published var kindleEnabled = UserDefaults.standard.bool(forKey: "kindleEnabled")
+  @Published var coversEnabled = UserDefaults.standard.bool(forKey: "coversEnabled")
   @Published var loginEnabled = SMAppService.mainApp.status == .enabled
   private let collector = Collector()
   private var stabilizer = ActivityStabilizer()
@@ -29,6 +31,14 @@ final class Monitor: ObservableObject {
   private var pending: Presence?
   private var uploading = false
   private var secret = ""
+  private var lastMacActivity: Activity?
+  private let artworkUploader = ArtworkUploader()
+  private var readingCoverHash: String?
+  private var readingCoverImage: String?
+  private var currentReadingHash: String?
+  private var readingCoverUploading = false
+  private var musicCoverUploading = false
+  private var readingCoverRetry = Date.distantPast
   private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
 
   init() {
@@ -58,7 +68,7 @@ final class Monitor: ObservableObject {
 
   func setSharing(_ value: Bool) {
     enabled = value; UserDefaults.standard.set(value, forKey: "sharingEnabled")
-    generation += 1; stabilizer.clear(); activity = nil; music = nil
+    generation += 1; stabilizer.clear(); activity = nil; music = nil; lastMacActivity = nil
     lastSignature = ""; lastMusicRead = .distantPast; samplingSchedule.reset()
     tickPending = false; forceBrowserReadPending = false
     if !value { enqueue(Presence(activity: nil, music: nil)); connection = "已暂停；正在清除公开状态" }
@@ -66,7 +76,7 @@ final class Monitor: ObservableObject {
   }
 
   private func setSuspended(_ value: Bool) {
-    suspended = value; generation += 1; stabilizer.clear(); activity = nil; music = nil
+    suspended = value; generation += 1; stabilizer.clear(); activity = nil; music = nil; lastMacActivity = nil
     lastSignature = ""; lastMusicRead = .distantPast; samplingSchedule.reset()
     tickPending = false; forceBrowserReadPending = false
     if value && enabled { enqueue(Presence(activity: nil, music: nil)) }
@@ -105,6 +115,8 @@ final class Monitor: ObservableObject {
 
   func tick(forceBrowserRead: Bool = false) {
     guard enabled && !suspended else { return }
+    updateActivity()
+    publishIfChanged()
     if collecting {
       tickPending = true
       forceBrowserReadPending = forceBrowserReadPending || forceBrowserRead
@@ -134,7 +146,8 @@ final class Monitor: ObservableObject {
         config: config,
         musicRunning: musicRunning,
         readActivity: readActivity,
-        readMusic: readMusic
+        readMusic: readMusic,
+        readArtwork: coversEnabled
       )
       collecting = false
       let runPendingTick = tickPending
@@ -146,15 +159,90 @@ final class Monitor: ObservableObject {
       guard token == generation && enabled && !suspended else { return }
       // Discard slow browser replies after the user has switched applications.
       guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID else { return }
-      if readActivity { activity = stabilizer.update(sample.activity) }
-      if readMusic { music = sample.music; lastMusicRead = Date() }
-      warning = sample.warning
-      let payload = Presence(activity: activity, music: music)
-      let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
-      let signature = String(data: (try? encoder.encode(["activity": try? encoder.encode(activity), "music": try? encoder.encode(music)])) ?? Data(), encoding: .utf8) ?? ""
-      if signature != lastSignature || Date().timeIntervalSince(lastQueued) >= 60 {
-        lastSignature = signature; enqueue(payload)
+      if readActivity { lastMacActivity = sample.activity }
+      updateActivity()
+      if readMusic {
+        var previous = music; previous?.image = nil
+        var next = sample.music
+        if previous == next && coversEnabled { next?.image = music?.image }
+        music = next; lastMusicRead = Date()
       }
+      warning = sample.warning
+      publishIfChanged()
+      if coversEnabled, let data = sample.musicArtwork, !musicCoverUploading {
+        musicCoverUploading = true
+        let image = await artworkUploader.upload(data, endpoint: config.endpoint, secret: secret)
+        musicCoverUploading = false
+        var current = music; current?.image = nil
+        guard token == generation && enabled && !suspended && coversEnabled && current == sample.music else { return }
+        music?.image = image
+        publishIfChanged()
+      }
+    }
+  }
+
+  func setKindleSharing(_ value: Bool) {
+    kindleEnabled = value
+    UserDefaults.standard.set(value, forKey: "kindleEnabled")
+    // Explicit opt-out clears the title immediately, without the debounce delay.
+    stabilizer.clear(); activity = nil
+    tick()
+  }
+
+  func setCoverSharing(_ value: Bool) {
+    coversEnabled = value; UserDefaults.standard.set(value, forKey: "coversEnabled")
+    generation += 1
+    if !value { music?.image = nil; activity?.image = nil }
+    lastMusicRead = .distantPast
+    tick()
+  }
+
+  private func updateActivity() {
+    var reading: Activity?
+    currentReadingHash = nil
+    if kindleEnabled {
+      let url = Storage.directory.appendingPathComponent("kindle-reading.json")
+      if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+        let size = attributes[.size] as? NSNumber, size.intValue <= 2048,
+        let data = try? Data(contentsOf: url), data.count <= 2048,
+        let snapshot = try? JSONDecoder().decode(ReadingSnapshot.self, from: data) {
+        reading = snapshot.activity()
+        currentReadingHash = reading != nil ? snapshot.coverHash : nil
+        if coversEnabled, reading != nil, let hash = snapshot.coverHash, CoverReference.validHash(hash) {
+          if hash == readingCoverHash { reading?.image = readingCoverImage }
+          else if lastMacActivity == nil { loadReadingCover(hash) }
+        }
+      }
+    }
+    activity = stabilizer.update(macActivity: lastMacActivity, readingActivity: reading)
+  }
+
+  private func loadReadingCover(_ hash: String) {
+    guard !readingCoverUploading, Date() >= readingCoverRetry else { return }
+    let url = Storage.directory.appendingPathComponent("kindle-cover.jpg")
+    guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+      let size = attributes[.size] as? NSNumber, size.intValue <= 131_072,
+      let data = try? Data(contentsOf: url), Artwork.hash(data) == hash,
+      let jpeg = Artwork.thumbnail(data) else { return }
+    readingCoverUploading = true
+    let token = generation
+    Task {
+      let image = await artworkUploader.upload(jpeg, endpoint: config.endpoint, secret: secret)
+      readingCoverUploading = false
+      guard token == generation && enabled && !suspended && kindleEnabled && coversEnabled && currentReadingHash == hash else { return }
+      if let image {
+        readingCoverHash = hash; readingCoverImage = image
+      } else { readingCoverRetry = Date().addingTimeInterval(30) }
+      updateActivity(); publishIfChanged()
+    }
+  }
+
+  private func publishIfChanged() {
+    let payload = Presence(activity: activity, music: music)
+    let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+    let signature = String(data: (try? encoder.encode(["activity": try? encoder.encode(activity), "music": try? encoder.encode(music)])) ?? Data(), encoding: .utf8) ?? ""
+    if signature != lastSignature || Date().timeIntervalSince(lastQueued) >= 60 {
+      lastSignature = signature; enqueue(payload)
     }
   }
 
