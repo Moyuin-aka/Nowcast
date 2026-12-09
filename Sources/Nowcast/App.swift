@@ -77,6 +77,7 @@ struct SettingsView: View {
   @State private var browser = true
   @State private var music = true
   @State private var bilibiliTitle = false
+  @State private var bilibiliCover = false
   private let accent = Color(red: 0.16, green: 0.48, blue: 0.39)
 
   var body: some View {
@@ -120,7 +121,10 @@ struct SettingsView: View {
             .disabled(!browser)
           Text("默认关闭。开启后，仅在前台浏览器的 B站 BV 视频实际播放时共享标题；暂停、切到后台或读取失败时恢复网站分类。不会上传网页地址或历史。")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-
+          Toggle("共享 B站视频公开封面", isOn: $bilibiliCover)
+            .disabled(!browser || !bilibiliTitle)
+          Text("独立选择，默认关闭。需同时开启视频标题共享；开启后会把正在播放视频的公开封面地址上传到你的网站，访客可看到封面。仅接受 B站图片 CDN 白名单地址，不上传网页地址或历史。已有标题共享不会自动开启封面。")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           DisclosureGroup("浏览器播放权限帮助") {
             Text("先在系统设置 → 隐私与安全性 → 自动化中允许 Nowcast 控制对应浏览器。Safari：设置 → 高级 → 显示网页开发者功能，再在开发者设置 → 自动化启用 Allow JavaScript from Apple Events。Chrome：显示 → 开发者 → 允许来自 Apple 事件的 JavaScript。仅在你同意后手动开启；不开启也可继续网站分类，无需扩展。")
               .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -128,7 +132,7 @@ struct SettingsView: View {
           Toggle("显示后台 Apple Music", isOn: $music)
           HStack {
             Button("保存设置") {
-              model.save(endpoint: endpoint, newSecret: secret, browser: browser, music: music, bilibiliTitle: bilibiliTitle)
+              model.save(endpoint: endpoint, newSecret: secret, browser: browser, music: music, bilibiliTitle: bilibiliTitle, bilibiliCover: bilibiliCover)
               secret = ""
             }.disabled(model.enabled)
             Text("修改设置前请先暂停共享").font(.caption).foregroundStyle(.secondary)
@@ -147,11 +151,12 @@ struct SettingsView: View {
               model.reload(); endpoint = model.config.endpoint
               browser = model.config.collectBrowser; music = model.config.collectMusic
               bilibiliTitle = model.config.collectBilibiliTitle
+              bilibiliCover = model.config.collectBilibiliCover
             }.disabled(model.enabled)
           }
           Text("VS Code → 写代码　Terminal → Vibe Coding\nObsidian → 写作　浏览器 → 按网站分类")
             .font(.caption).foregroundStyle(.secondary).lineSpacing(4)
-          Text("只上传规则文案、播放中的歌曲，以及明确开启后的 B站播放视频标题。不上传其他网页标题、窗口标题、网页地址、笔记内容或终端命令。Mac 休眠后，公开状态会清除或在 3 分钟内过期。")
+          Text("只上传规则文案、播放中的歌曲，以及明确开启后的 B站播放视频标题和独立开启后的公开封面地址。不上传其他网页标题、窗口标题、网页地址、笔记内容或终端命令。Mac 休眠后，公开状态会清除或在 3 分钟内过期。")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         Divider()
@@ -170,6 +175,7 @@ struct SettingsView: View {
     .onAppear {
       endpoint = model.config.endpoint; browser = model.config.collectBrowser; music = model.config.collectMusic
       bilibiliTitle = model.config.collectBilibiliTitle
+      bilibiliCover = model.config.collectBilibiliCover
     }
   }
 }

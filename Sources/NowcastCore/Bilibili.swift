@@ -6,8 +6,10 @@ public struct BilibiliPlayback: Decodable {
   public let path: String
   public let playing: Bool
   public let title: String
+  public let image: String?
   public init(host: String, path: String, playing: Bool, title: String) {
     self.host = host; self.path = path; self.playing = playing; self.title = title
+    self.image = nil
   }
   public func activity(configuration: Configuration) -> Activity? {
     guard configuration.collectBrowser, configuration.collectBilibiliTitle, playing,
@@ -24,6 +26,19 @@ public struct BilibiliPlayback: Decodable {
       guard label.utf16.count + String(character).utf16.count <= 120 else { break }
       label.append(character)
     }
-    return Activity(kind: "video", title: label, source: "B站")
+    return Activity(kind: "video", title: label, source: "B站",
+      image: configuration.collectBilibiliCover ? Self.publicCover(image) : nil)
+  }
+
+  /// Reject rather than repair anything except a protocol-relative public CDN URL.
+  private static func publicCover(_ raw: String?) -> String? {
+    guard let raw, raw.utf8.count <= 512 else { return nil }
+    let value = raw.hasPrefix("//") ? "https:" + raw : raw
+    // An anchored ASCII grammar also excludes encoded traversal, credentials, ports,
+    // queries, fragments, whitespace and non-image/tracker endpoints before URL parsing.
+    guard value.utf8.count <= 512,
+      value.range(of: #"\Ahttps://i[012]\.hdslb\.com/bfs/archive/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)(?:@[A-Za-z0-9_]+)?\z"#,
+        options: .regularExpression) != nil else { return nil }
+    return value
   }
 }

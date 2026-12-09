@@ -68,6 +68,7 @@ The app's interface is currently in Chinese; the labels below help you find each
 | 写入密钥 — Write secret | The shared secret configured on your receiver. Stored in macOS Keychain; leaving it blank when saving keeps the existing secret |
 | 识别浏览器中的网站 — Identify browser sites | Generate activity descriptions using domain rules |
 | 共享正在播放的 B站视频标题（Safari / Chrome） — Share playing Bilibili title | Off by default; requires explicit consent and browser JavaScript Apple Events permission |
+| 共享 B站视频公开封面 — Share public Bilibili cover | Independently off by default, including for existing title-only users; also requires title sharing. Publishes an allowlisted public cover URL for visitors to see |
 | 显示后台 Apple Music — Share Apple Music | Include the currently playing track |
 
 Pause sharing before changing your connection settings or rules. Your website needs a receiver implementation; entering its homepage URL alone will not connect it.
@@ -85,7 +86,7 @@ This removes the download quarantine flag from Nowcast itself and launches the a
 
 ## You choose what becomes public
 
-Apps and domains are matched locally. Only activity descriptions from your rules, information about the playing track, and explicitly opted-in playing Bilibili video titles are uploaded. The protocol excludes raw URLs, other page titles, window titles, document contents, terminal commands, and browsing history. The write secret is not stored in the JSON configuration file.
+Apps and domains are matched locally. Only activity descriptions from your rules, information about the playing track, explicitly opted-in playing Bilibili video titles, and separately opted-in public Bilibili covers are uploaded. The protocol excludes raw tab/page URLs, other page titles, window titles, document contents, terminal commands, and browsing history. The sole image-URL exception is an HTTPS `i0/i1/i2.hdslb.com/bfs/archive/` public cover from page `og:image`, with no credentials, port, query or fragment and a 512-byte cap. Cover sharing requires both `collectBilibiliTitle` and `collectBilibiliCover`; missing cover consent defaults to false. The write secret is not stored in the JSON configuration file.
 
 When you pause sharing or your Mac sleeps, the client attempts to send an empty state. Receivers should use a **180-second expiry** so old activity disappears even if the connection drops. Nowcast is designed for one user's current presence on a single Mac.
 
