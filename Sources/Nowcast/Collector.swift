@@ -5,10 +5,14 @@ struct Sample {
   var activity: Activity?
   var music: Music?
   var warning: String?
+  var musicArtwork: Data?
 }
 
 /// Scripts run off the UI thread, with a deadline. Never logs URLs or titles.
 actor Collector {
+  private var artworkKey = ""
+  private var artworkData: Data?
+  private var artworkRead = Date.distantPast
   static let browsers: [String: String] = [
     "com.apple.Safari": "Safari",
     "com.google.Chrome": "Chrome",
@@ -85,7 +89,8 @@ actor Collector {
     config: Configuration,
     musicRunning: Bool,
     readActivity: Bool,
-    readMusic: Bool
+    readMusic: Bool,
+    readArtwork: Bool = false
   ) -> Sample {
     var warning: String?
     var host: String?
@@ -113,14 +118,17 @@ actor Collector {
       ? (videoActivity ?? config.activity(bundleID: bundleID, browserHost: host, isBrowser: browser))
       : nil
     var music: Music?
+    var cover: Data?
     if readMusic && config.collectMusic && musicRunning {
       let result = runScript("""
         const app = Application('com.apple.Music');
         let result = null;
         if (app.running() && app.playerState() === 'playing') {
           const t = app.currentTrack();
+          let id = ''; try { id = String(t.persistentID() || ''); } catch (_) {}
           result = {title: String(t.name() || '').slice(0, 200),
-            artist: String(t.artist() || '').slice(0, 200), album: String(t.album() || '').slice(0, 200)};
+            artist: String(t.artist() || '').slice(0, 200), album: String(t.album() || '').slice(0, 200),
+            id: id};
         }
         JSON.stringify(result);
         """)
@@ -128,9 +136,54 @@ actor Collector {
         if let value = try? JSONSerialization.jsonObject(with: data) as? [String: String],
           let title = value["title"], !title.isEmpty {
           music = Music(title: title, artist: value["artist"] ?? "", album: value["album"] ?? "")
+          if readArtwork, let id = value["id"], !id.isEmpty {
+            let key = id + "\n" + title + "\n" + (value["album"] ?? "")
+            if key != artworkKey || (artworkData == nil && Date().timeIntervalSince(artworkRead) > 30) {
+              artworkKey = key; artworkRead = Date()
+              artworkData = readMusicArtwork(id: id)
+            }
+            cover = artworkData
+          }
         }
       } else { warning = "Music 读取失败：请检查自动化权限；暂停共享后可重新开启。" }
     }
-    return Sample(activity: activity, music: music, warning: warning)
+    return Sample(activity: activity, music: music, warning: warning, musicArtwork: cover)
+  }
+
+  private func readMusicArtwork(id: String) -> Data? {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("nowcast-art-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let source = """
+    on run argv
+      tell application "Music"
+        if player state is not playing then return
+        if (persistent ID of current track) is not (item 2 of argv) then return
+        if (count artworks of current track) is 0 then return
+        set artData to raw data of artwork 1 of current track
+        if (persistent ID of current track) is not (item 2 of argv) then return
+      end tell
+      set f to open for access POSIX file (item 1 of argv) with write permission
+      try
+        set eof f to 0
+        write artData to f
+        close access f
+      on error
+        close access f
+      end try
+    end run
+    """
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    process.arguments = ["-e", source, file.path, id]
+    process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return nil }
+    let deadline = Date().addingTimeInterval(4)
+    while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+    if process.isRunning { process.terminate(); return nil }
+    guard process.terminationStatus == 0,
+      let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+      let size = attributes[.size] as? NSNumber, size.intValue <= 8_000_000,
+      let data = try? Data(contentsOf: file) else { return nil }
+    return Artwork.thumbnail(data)
   }
 }

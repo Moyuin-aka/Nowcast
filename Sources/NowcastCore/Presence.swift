@@ -5,8 +5,10 @@ public struct Activity: Codable, Equatable {
   public var title: String
   public var source: String
   public var startedAt: String?
-  public init(kind: String, title: String, source: String, startedAt: String? = nil) {
+  public var image: String?
+  public init(kind: String, title: String, source: String, startedAt: String? = nil, image: String? = nil) {
     self.kind = kind; self.title = title; self.source = source; self.startedAt = startedAt
+    self.image = image
   }
 }
 
@@ -15,8 +17,10 @@ public struct Music: Codable, Equatable {
   public var title: String
   public var artist: String
   public var album: String
-  public init(title: String, artist: String, album: String) {
+  public var image: String?
+  public init(title: String, artist: String, album: String, image: String? = nil) {
     self.title = title; self.artist = artist; self.album = album
+    self.image = image
   }
 }
 
@@ -139,12 +143,17 @@ public struct ActivityStabilizer {
   public init() {}
   public mutating func update(_ activity: Activity?, now: Date = Date()) -> Activity? {
     var clean = activity; clean?.startedAt = nil
-    if clean != candidate { candidate = clean; candidateSince = now }
-    var comparable = current; comparable?.startedAt = nil
+    var identity = clean; identity?.image = nil
+    var previousIdentity = candidate; previousIdentity?.image = nil
+    if identity != previousIdentity { candidateSince = now }
+    candidate = clean
+    var comparable = current; comparable?.startedAt = nil; comparable?.image = nil
     // Playback is evidence-based: never retain a stale title through a detour/pause.
     let delay: TimeInterval = current?.kind == "video" ? 0
       : (clean?.kind == "video" ? 3 : (current != nil && candidate != nil ? 15 : 3))
-    if candidate != comparable && now.timeIntervalSince(candidateSince) >= delay {
+    if identity == comparable {
+      current?.image = clean?.image
+    } else if now.timeIntervalSince(candidateSince) >= delay {
       current = candidate
       current?.startedAt = ISO8601DateFormatter().string(from: candidateSince)
     }

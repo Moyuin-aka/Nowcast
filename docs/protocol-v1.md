@@ -38,6 +38,14 @@ The receiver accepts any `2xx` status as success. `401` means the secret was rej
 `activity.kind` is one of `coding`, `vibe`, `writing`, `ai`, `browsing`, `reading`, `video`, `game`, or `other`. `title` and `source` contain locally selected labels. Explicitly opted-in foreground Bilibili playback may use `kind: "video"`, `title: "正在看 · <sanitized video title>"` (at most 120 UTF-16 code units including the prefix), and `source: "B站"`. `startedAt` is optional and remains stable while the activity continues.
 
 
+When separately enabled by the user, a Kindle reading adapter may put an explicitly
+shared book title in `activity.title`, with `kind: "reading"` and `source: "Kindle"`.
+This does not authorize uploading book contents, annotations or filesystem paths.
+
+An explicitly enabled receiver may additionally support the optional
+[book/music artwork extension](artwork.md). Deploy that extension on the receiver
+before enabling cover sharing; the base text-only protocol is unchanged.
+
 `music.state` is `playing`. Paused or unavailable playback is represented by `music: null`.
 
 `observedAt` is the device's current sample time. It is not an authority for public freshness; the receiver records its own receipt time.
