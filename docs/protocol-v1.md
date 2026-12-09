@@ -37,6 +37,9 @@ The receiver accepts any `2xx` status as success. `401` means the secret was rej
 
 `activity.kind` is one of `coding`, `vibe`, `writing`, `ai`, `browsing`, `reading`, `video`, `game`, or `other`. `title` and `source` contain locally selected labels. Explicitly opted-in foreground Bilibili playback may use `kind: "video"`, `title: "正在看 · <sanitized video title>"` (at most 120 UTF-16 code units including the prefix), and `source: "B站"`. `startedAt` is optional and remains stable while the activity continues.
 
+`activity.image` is an optional string, **omitted when unavailable or not separately opted in**, not encoded as `null`. The client emits it only for playing Bilibili BV video with both `collectBilibiliTitle: true` and `collectBilibiliCover: true` (and browser collection enabled). Existing configurations, including title-only users, default cover sharing to false. It is the public cover from page `meta[property="og:image"]`, never a tab URL, title-derived URL or history entry. Protocol-relative covers are normalized to HTTPS. Only exact `i0.hdslb.com`, `i1.hdslb.com`, `i2.hdslb.com` hosts and `/bfs/archive/` paths are allowed, with no credentials, port, query or fragment; maximum 512 ASCII bytes after normalization. The filename must match `[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)` with an optional `@[A-Za-z0-9_]+` image-transform suffix (including `.jpg@1200w_630h`). Other paths, encoded characters, traversal and tracker endpoints are rejected, not repaired. Missing or rejected covers do not suppress the opted-in title.
+
+This optional field is an agreed additive extension to v1. Receivers must explicitly allow and validate `activity.image` before users enable cover sharing; older strict receivers may reject payloads containing it. Receivers should accept it only for `kind: "video"`, `source: "B站"`, and enforce the same URL allowlist. No arbitrary external image URLs are permitted.
 
 When separately enabled by the user, a Kindle reading adapter may put an explicitly
 shared book title in `activity.title`, with `kind: "reading"` and `source: "Kindle"`.
@@ -65,9 +68,9 @@ A 180-second receiver TTL is the recommended default for Nowcast's 60-second pub
 
 ## Privacy boundary
 
-The protocol does not contain raw tab/page URLs, window titles, document contents, terminal commands, browser history, device identifiers, or credentials. Receivers must not add private values around the payload, including in logs, analytics, query strings, or error responses.
+The protocol does not contain raw tab/page URLs, window titles, document contents, terminal commands, browser history, device identifiers, or credentials. The separately opted-in, allowlisted public cover URL is the sole image-URL exception. Receivers must not add private values around the payload, including in logs, analytics, query strings, or error responses.
 
-The only browser-derived field is the bounded title of an explicitly opted-in, actively playing Bilibili BV video. Other page titles are not collected. Browser URL/path checks and playback evidence stay local; no BV identifier field, tab URL or watch history is uploaded. See [Bilibili playback](bilibili-playback.md).
+The only optional browser-derived fields are the bounded title of an actively playing Bilibili BV video and, with additional independent consent, its public cover URL. Other page titles are not collected. Browser URL/path checks and playback evidence stay local; no BV identifier field, tab URL or watch history is uploaded. A public cover can reveal the watched content and may be fetched by the receiver or its visitors, so it requires separate informed consent. See [Bilibili playback](bilibili-playback.md).
 
 ## Compatibility
 

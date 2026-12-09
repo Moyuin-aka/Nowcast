@@ -45,8 +45,9 @@ actor Collector {
   }
 
   /// The page is checked twice: before executing JS, and inside the page after navigation.
-  /// Only the active tab is inspected. No document.title, history or URL leaves this script.
-  static func browserScript(bundleID: String, shareVideoTitle: Bool) -> String {
+  /// Only the active tab is inspected. No document.title, history or tab URL leaves this script;
+  /// the separately opted-in public CDN cover is the only permitted image URL.
+  static func browserScript(bundleID: String, shareVideoTitle: Bool, shareVideoCover: Bool = false) -> String {
     guard browsers[bundleID] != nil else { return "JSON.stringify({host:null});" }
     let safari = bundleID == "com.apple.Safari"
     let page = #"""
@@ -58,9 +59,16 @@ actor Collector {
         const heading = document.querySelector('h1.video-title, h1.video-title-special');
         const title = heading ? String(heading.textContent || '').trim().slice(0, 200) : '';
         if (!title) return null;
-        return {host:location.hostname, path:location.pathname, playing:true, title:title};
+        const result = {host:location.hostname, path:location.pathname, playing:true, title:title};
+        if (__COVER__) {
+          const meta = document.querySelector('meta[property="og:image"]');
+          const image = meta ? meta.getAttribute('content') : null;
+          if (typeof image === 'string' && image.length <= 512 && !/\s/.test(image) &&
+              /^(?:https:)?\/\/i[012]\.hdslb\.com\/bfs\/archive\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)(?:@[A-Za-z0-9_]+)?$/.test(image)) result.image = image;
+        }
+        return result;
       })()
-      """#
+      """#.replacingOccurrences(of: "__COVER__", with: shareVideoCover ? "true" : "false")
     // JSON string encoding keeps page JS separate from the JXA source.
     let encodedPage = String(data: try! JSONEncoder().encode("JSON.stringify(" + page + ")"), encoding: .utf8)!
     let execute = safari ? "app.doJavaScript(\(encodedPage), {in: tab})" : "tab.execute({javascript: \(encodedPage)})"
@@ -97,7 +105,8 @@ actor Collector {
     var videoActivity: Activity?
     let browser = Self.browsers[bundleID] != nil
     if readActivity && browser && config.collectBrowser && foregroundBundleID() == bundleID {
-      let result = runScript(Self.browserScript(bundleID: bundleID, shareVideoTitle: config.collectBilibiliTitle))
+      let result = runScript(Self.browserScript(bundleID: bundleID, shareVideoTitle: config.collectBilibiliTitle,
+        shareVideoCover: config.collectBilibiliCover))
       if let result, let data = result.data(using: .utf8),
         let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
         host = value["host"] as? String
